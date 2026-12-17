@@ -286,9 +286,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// one sent as soon as that line shows stops the service cleanly, its
 	// address file removed. Caught later, such a signal ended the process
 	// by Go's default and left the file (TestServiceRecordsItsAddress on
-	// macOS CI, 2026-12-01 to 2026-12-05).
+	// macOS CI, 2026-12-01 to 2026-12-05). SIGHUP, the terminal up runs in
+	// closed (and passed on by the namespace parent, userns_linux.go), stops
+	// it the same way: by Go's default it too left the file.
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	// Where agentbus open finds this service (signin.go, addressFile),
 	// recorded before the line that says it listens.
 	var recorded string

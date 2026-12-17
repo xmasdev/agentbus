@@ -77,42 +77,48 @@ func TestOpenPrintsALinkThatSignsInOnce(t *testing.T) {
 
 // A service records its address when it starts and removes it when it
 // stops cleanly, so open does not send the token to a port a cleanly stopped
-// service left. A crash leaves the file (signin.go, addressFile).
+// service left. A crash leaves the file (signin.go, addressFile). SIGTERM
+// and SIGHUP (the terminal up runs in closed) are each a clean stop.
 func TestServiceRecordsItsAddress(t *testing.T) {
 	t.Parallel()
-	home := t.TempDir()
-	cmd := exec.Command(agentbusBinary(t), "server", "-listen", "127.0.0.1:0")
-	cmd.Env = append(ownEnv(t).Environ(), "AGENTBUS_HOME="+home)
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
-	sc := bufio.NewScanner(stderr)
-	var base string
-	for base == "" && sc.Scan() {
-		if m := reListening.FindStringSubmatch(sc.Text()); m != nil {
-			base = "http://" + m[1]
-		}
-	}
-	go func() { _, _ = io.Copy(io.Discard, stderr) }()
-	path := filepath.Join(home, addressFile)
-	b, err := os.ReadFile(path)
-	if err != nil || strings.TrimSpace(string(b)) != base {
-		t.Fatalf("the address file holds %q (%v), want %s", b, err, base)
-	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("the address file's mode: %v %v", info, err)
-	}
-	_ = cmd.Process.Signal(syscall.SIGTERM)
-	done := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(done) }()
-	testwait.Recv(t, "the server to stop on SIGTERM", done)
-	if _, err := os.Stat(path); err == nil {
-		t.Fatal("the address file stayed after the service stopped")
+	for _, s := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		t.Run(s.String(), func(t *testing.T) {
+			t.Parallel()
+			home := t.TempDir()
+			cmd := exec.Command(agentbusBinary(t), "server", "-listen", "127.0.0.1:0")
+			cmd.Env = append(ownEnv(t).Environ(), "AGENTBUS_HOME="+home)
+			stderr, err := cmd.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+			sc := bufio.NewScanner(stderr)
+			var base string
+			for base == "" && sc.Scan() {
+				if m := reListening.FindStringSubmatch(sc.Text()); m != nil {
+					base = "http://" + m[1]
+				}
+			}
+			go func() { _, _ = io.Copy(io.Discard, stderr) }()
+			path := filepath.Join(home, addressFile)
+			b, err := os.ReadFile(path)
+			if err != nil || strings.TrimSpace(string(b)) != base {
+				t.Fatalf("the address file holds %q (%v), want %s", b, err, base)
+			}
+			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+				t.Fatalf("the address file's mode: %v %v", info, err)
+			}
+			_ = cmd.Process.Signal(s)
+			done := make(chan struct{})
+			go func() { _ = cmd.Wait(); close(done) }()
+			testwait.Recv(t, "the server to stop on "+s.String(), done)
+			if _, err := os.Stat(path); err == nil {
+				t.Fatalf("the address file stayed after the service stopped on %v", s)
+			}
+		})
 	}
 }
 
